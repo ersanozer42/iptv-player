@@ -40,13 +40,44 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Auto-hide player top bar
+      - name: Patch and inspect player
         run: |
+          echo "=== Player files ==="
+          find project -type f -name "*.kt" | grep -iE "player|video|vod|tv|overlay|stream|exo" | sort || true
           TARGET=$(find project -name "IptvPlayerView.kt" | head -n 1)
           echo "Target: ${TARGET:-MISSING}"
           if [ -n "$TARGET" ]; then
-            grep -nE "Visible|Controls|Overlay|Hud|TopBar|show" "$TARGET" | head -n 40 || true
-            python3 -c 'import pathlib,re; p=pathlib.Path("'"$TARGET"'"); s=p.read_text(); m=re.findall(r"\b(controlsVisible|showControls|isControlsVisible|showOverlay|overlayVisible|hudVisible|showHud|topBarVisible|showTopBar)\b",s); print("STATES:",sorted(set(m)))'
+            TARGET_FILE="$TARGET" python3 - <<'PY'
+import os, re
+from pathlib import Path
+
+p = Path(os.environ["TARGET_FILE"])
+src = p.read_text(encoding="utf-8")
+
+names = sorted(set(re.findall(
+    r'\b(controlsVisible|showControls|isControlsVisible|showOverlay|overlayVisible|hudVisible|showHud|topBarVisible|showTopBar)\b',
+    src
+)))
+print("STATES:", names)
+
+if "AutoHideTapPatch" not in src and names:
+    for v in names:
+        pat = rf'(var\s+{re.escape(v)}\s+by\s+remember\s*\{{[^}}]*\}}[^\n]*\n)'
+        eff = (
+            f'\n// AutoHideTapPatch\n'
+            f'androidx.compose.runtime.LaunchedEffect({v}) {{\n'
+            f'    if ({v}) {{\n'
+            f'        kotlinx.coroutines.delay(4000L)\n'
+            f'        {v} = false\n'
+            f'    }}\n'
+            f'}}\n'
+        )
+        new_src, cnt = re.subn(pat, r'\1' + eff, src, count=1)
+        if cnt:
+            p.write_text(new_src, encoding="utf-8")
+            print("PATCHED:", v)
+            break
+PY
           fi
 
       - name: Build Debug APK
