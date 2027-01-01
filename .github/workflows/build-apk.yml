@@ -42,81 +42,18 @@ jobs:
 
       - name: Patch player top bar and disable SBS
         run: |
-          VIEW_FILE=$(find project -type f -name "IptvPlayerView.kt" | head -n 1)
-          MAIN_FILE=$(find project -type f -name "MainActivity.kt" | head -n 1)
-          echo "VIEW_FILE=${VIEW_FILE:-MISSING}"
-          echo "MAIN_FILE=${MAIN_FILE:-MISSING}"
-
-          for f in "$VIEW_FILE" "$MAIN_FILE"; do
-            if [ -n "$f" ] && [ -f "$f" ]; then
+          for f in project/app/src/main/java/com/example/iptvplayer/IptvPlayerView.kt project/app/src/main/java/com/example/iptvplayer/MainActivity.kt; do
+            if [ -f "$f" ]; then
               cp "$f" "$f.bak"
+              sed -i 's/RESIZE_MODE_ZOOM/RESIZE_MODE_FIT/g; s/RESIZE_MODE_FILL/RESIZE_MODE_FIT/g' "$f"
+              grep -nE "controlsVisible|showControls|showOverlay|topBar|isSbs|sbsEnabled|sideBySide|RESIZE_MODE" "$f" | head -n 30 || true
             fi
           done
-
-          python3 - <<'PY'
-from pathlib import Path
-import re
-
-targets = [
-    Path(p) for p in [
-        "project/app/src/main/java/com/example/iptvplayer/IptvPlayerView.kt",
-        "project/app/src/main/java/com/example/iptvplayer/MainActivity.kt",
-    ]
-    if Path(p).exists()
-]
-
-state_names = (
-    "controlsVisible",
-    "showControls",
-    "isControlsVisible",
-    "showOverlay",
-    "overlayVisible",
-    "hudVisible",
-    "showHud",
-    "topBarVisible",
-    "showTopBar",
-)
-
-for p in targets:
-    src = p.read_text(encoding="utf-8")
-    orig = src
-
-    # 1) SBS / 3D / yan yana mod bayraklarini kapatmaya calis
-    src = re.sub(r'\b(isSbs|sbsEnabled|sideBySide|is3d|threeDMode)\s*=\s*true\b', r'\1 = false', src)
-    src = src.replace("RESIZE_MODE_ZOOM", "RESIZE_MODE_FIT")
-    src = src.replace("RESIZE_MODE_FILL", "RESIZE_MODE_FIT")
-
-    # 2) Ust bar state'ine 4 saniyelik otomatik gizleme ekle
-    if "AutoHide4sPatch" not in src:
-        pattern = r'\b(' + '|'.join(state_names) + r')\b'
-        found = sorted(set(re.findall(pattern, src)))
-        print(f"{p.name} states:", found)
-        for v in found:
-            decl = rf'(var\s+{re.escape(v)}\s+by\s+remember\s*\{{[^}}]*\}}[^\n]*\n)'
-            effect = (
-                f'\n// AutoHide4sPatch\n'
-                f'androidx.compose.runtime.LaunchedEffect({v}) {{\n'
-                f'    if ({v}) {{\n'
-                f'        kotlinx.coroutines.delay(4000L)\n'
-                f'        {v} = false\n'
-                f'    }}\n'
-                f'}}\n'
-            )
-            new_src, cnt = re.subn(decl, r'\1' + effect, src, count=1)
-            if cnt:
-                src = new_src
-                print(f"Patched {p.name} -> {v}")
-                break
-
-    if src != orig:
-        p.write_text(src, encoding="utf-8")
-PY
 
       - name: Build Debug APK
         working-directory: project
         run: |
           if ! gradle assembleDebug --no-daemon --stacktrace; then
-            echo "Build failed with patch, restoring backups..."
             for f in project/app/src/main/java/com/example/iptvplayer/*.bak; do
               [ -f "$f" ] && mv "$f" "${f%.bak}"
             done
