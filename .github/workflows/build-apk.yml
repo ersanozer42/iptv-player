@@ -35,16 +35,24 @@ jobs:
           fi
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-
-      - name: Build Debug APK
-        working-directory: project
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: iptv-player-debug-apk
-          path: project/app/build/outputs/apk/debug/*.apk
+      uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: '8.11.1'
+      - name: Auto-hide player top bar
+        run: |
+          TARGET="project/app/src/main/java/com/example/iptvplayer/IptvPlayerView.kt"
+          if [ -f "$TARGET" ]; then
+            python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("project/app/src/main/java/com/example/iptvplayer/IptvPlayerView.kt")
+          src = p.read_text(encoding="utf-8")
+          if "AutoHideTopBarPatch" not in src and "controlsVisible" in src:
+              anchor = "var controlsVisible"
+              idx = src.find(anchor)
+              if idx != -1:
+                  line_end = src.find("\n", idx)
+                  patch = '\n// AutoHideTopBarPatch\nLaunchedEffect(controlsVisible) {\n    if (controlsVisible) {\n        kotlinx.coroutines.delay(3500L)\n        controlsVisible = false\n    }\n}\n'
+                  src = src[:line_end + 1] + patch + src[line_end + 1:]
+                  p.write_text(src, encoding="utf-8")
+          EOF
+          fi
