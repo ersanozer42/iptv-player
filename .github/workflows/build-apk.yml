@@ -40,23 +40,52 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Patch player top bar and disable SBS
+      - name: Find states and patch auto-hide
         run: |
-          for f in project/app/src/main/java/com/example/iptvplayer/IptvPlayerView.kt project/app/src/main/java/com/example/iptvplayer/MainActivity.kt; do
-            if [ -f "$f" ]; then
-              cp "$f" "$f.bak"
-              sed -i 's/RESIZE_MODE_ZOOM/RESIZE_MODE_FIT/g; s/RESIZE_MODE_FILL/RESIZE_MODE_FIT/g' "$f"
-              grep -nE "controlsVisible|showControls|showOverlay|topBar|isSbs|sbsEnabled|sideBySide|RESIZE_MODE" "$f" | head -n 30 || true
-            fi
-          done
+          echo "=== All remember/mutableStateOf in player files ==="
+          grep -rnE "mutableStateOf\((true|false)\)" project/app/src/main/java/com/example/iptvplayer/ | head -n 80 || true
+          echo "=== SBS / 3D / stereo search ==="
+          grep -rniE "stereo|sbs|side.by.side|3d|anaglyph|vr|eye|resizeMode|aspectRatio" project/app/src/main/java/com/example/iptvplayer/ | head -n 60 || true
+
+          VIEW="project/app/src/main/java/com/example/iptvplayer/IptvPlayerView.kt"
+          if [ -f "$VIEW" ]; then
+            cp "$VIEW" "$VIEW.bak"
+            python3 - <<'PY'
+from pathlib import Path
+import re
+
+p = Path("project/app/src/main/java/com/example/iptvplayer/IptvPlayerView.kt")
+src = p.read_text(encoding="utf-8")
+
+# 545-547 civarindaki modlari bozmadan, ilk boolean state'i bul
+m = re.search(r'(var\s+([a-zA-Z0-9_]+)\s+by\s+remember\s*\{\s*mutableStateOf\((true|false)\)\s*\})', src)
+if m and "AutoHideStatePatch" not in src:
+    decl, var_name = m.group(1), m.group(2)
+    print("FOUND_BOOL_STATE:", var_name, "->", decl)
+    line_end = src.find("\n", m.end())
+    hook = (
+        f"\n// AutoHideStatePatch\n"
+        f"androidx.compose.runtime.LaunchedEffect({var_name}) {{\n"
+        f"    if ({var_name}) {{\n"
+        f"        kotlinx.coroutines.delay(4000L)\n"
+        f"        {var_name} = false\n"
+        f"    }}\n"
+        f"}}\n"
+    )
+    src = src[:line_end + 1] + hook + src[line_end + 1:]
+    p.write_text(src, encoding="utf-8")
+    print("PATCHED_VAR:", var_name)
+else:
+    print("NO_BOOL_STATE_MATCH")
+PY
+          fi
 
       - name: Build Debug APK
         working-directory: project
         run: |
           if ! gradle assembleDebug --no-daemon --stacktrace; then
-            for f in project/app/src/main/java/com/example/iptvplayer/*.bak; do
-              [ -f "$f" ] && mv "$f" "${f%.bak}"
-            done
+            VIEW="project/app/src/main/java/com/example/iptvplayer/IptvPlayerView.kt"
+            [ -f "$VIEW.bak" ] && mv "$VIEW.bak" "$VIEW"
             gradle assembleDebug --no-daemon --stacktrace
           fi
 
